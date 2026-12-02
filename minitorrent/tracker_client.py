@@ -8,14 +8,32 @@
 #   peers = client.get_peers()                    list of (ip, port)
 #   client.add_chunk(chunk, (ip, port))           after each good chunk, with who sent it
 #   client.stop()
+#
+# find_tracker(my_ip) looks for a tracker on the same Wi-Fi
 
+import json
 import socket
 import threading
 
-from minitorrent.protocol import get_file_id, read_message, send_message
+from minitorrent.protocol import TRACKER_PORT, decode, get_file_id, read_message, send_message
 
 REPORT_TIME = 1    # seconds between reports
 TIMEOUT = 5        # seconds to wait for the tracker
+
+
+# returns (address, name of that laptop), or None if no tracker answers
+def find_tracker(my_ip):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.bind((my_ip, 0))    # use the Wi-Fi card, not a virtual one
+            sock.settimeout(1)
+            sock.sendto(json.dumps({"type": "FIND_TRACKER"}).encode(), ("255.255.255.255", TRACKER_PORT))
+            data, (ip, port) = sock.recvfrom(1024)
+            answer = decode(data)
+            return f"{ip}:{int(answer['port'])}", str(answer["name"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
 
 def send_request(tracker, message):
@@ -50,7 +68,10 @@ class TrackerClient:
     def register(self):
         with self.lock:
             have = sorted(self.have)
-        self.request("REGISTER", num_chunks=self.meta["num_chunks"], chunk_size=self.meta["chunk_size"], have=have)
+        reply = self.request("REGISTER", num_chunks=self.meta["num_chunks"], chunk_size=self.meta["chunk_size"], have=have)
+        # the tracker gives the metadata to the other laptops
+        if reply.get("need_meta"):
+            self.request("META", meta=self.meta)
 
     def start(self):
         self.register()

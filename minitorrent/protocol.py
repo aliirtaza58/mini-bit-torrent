@@ -5,9 +5,19 @@
 # Every message is one line of JSON that ends with a newline.
 # If "size" is more than 0, that many raw bytes follow the line.
 #
+# Finding the tracker, one UDP packet to every laptop on the Wi-Fi:
+#   FIND_TRACKER                              reply: TRACKER with name, port
+#
+# Window to tracker, once a second:
+#   HELLO      name, file_id to show          reply: NETWORK with you (your ip), laptops,
+#                                             files and the swarm of that file
+#   BYE                                       reply: OK
+#
 # Peer to tracker:
-#   REGISTER   file_id, port, num_chunks,     reply: OK
-#              chunk_size, have [0, 1, ...]
+#   REGISTER   file_id, port, num_chunks,     reply: OK with need_meta, true if the
+#              chunk_size, have [0, 1, ...]   tracker does not have the metadata yet
+#   META       file_id, meta                  reply: OK
+#   GET_META   file_id                        reply: META with meta
 #   GET_PEERS  file_id, port                  reply: PEERS with peers [[ip, port], ...]
 #   REPORT     file_id, port, chunks          reply: OK
 #              [[chunk, ip, port], ...]       new chunks and who sent them
@@ -49,6 +59,8 @@ def decode(line):
 # if two threads send on the same socket, use a lock around this
 def send_message(sock, message, data=b""):
     line = json.dumps(dict(message, size=len(data))) + "\n"
+    if len(line) > MAX_LINE:
+        raise ValueError("message is too long, the file may be too big")
     sock.sendall(line.encode() + data)
 
 

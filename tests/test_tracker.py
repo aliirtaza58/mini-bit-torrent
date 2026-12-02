@@ -10,13 +10,13 @@ import unittest
 from unittest import mock
 
 from minitorrent import tracker as tracker_module
-from minitorrent.protocol import read_message, send_message, start_server
+from minitorrent.protocol import get_file_id, read_message, send_message, start_server
 from minitorrent.tracker import Tracker
-from minitorrent.tracker_client import TrackerClient, send_request
+from minitorrent.tracker_client import TrackerClient, find_tracker, send_request
 
 PORT = 6010
 ADDRESS = f"127.0.0.1:{PORT}"
-META = {"hashes": ["a", "b", "c"], "num_chunks": 3, "chunk_size": 1000, "tracker": ADDRESS}
+META = {"name": "file.bin", "size": 2500, "hashes": ["a", "b", "c"], "num_chunks": 3, "chunk_size": 1000, "tracker": ADDRESS}
 OTHER_META = dict(META, hashes=["x", "y", "z"])
 
 
@@ -76,6 +76,26 @@ class TestTracker(unittest.TestCase):
         client.stop()
         self.assertEqual(chunks, {0: self.first, 1: self.second})
 
+    def test_find_tracker_and_get_metadata(self):
+        with mock.patch("minitorrent.tracker_client.TRACKER_PORT", PORT):
+            address, name = find_tracker(self.tracker.lan_ip)
+        self.assertEqual(address, f"{self.tracker.lan_ip}:{PORT}")
+
+        client = TrackerClient(META, 7001, [0, 1, 2])
+        client.start()
+        file_id = get_file_id(META)
+        network = send_request(ADDRESS, {"type": "HELLO", "name": "laptop", "file_id": file_id})
+        self.assertEqual(network["laptops"], [[self.tracker.lan_ip, "laptop"]])
+        self.assertEqual(network["files"], [{"file_id": file_id, "name": "file.bin", "size": 2500, "peers": [[*self.first, True]]}])
+        self.assertEqual(network["swarm"][0]["chunks"], [[*self.first, [0, 1, 2]]])
+        self.assertEqual(send_request(ADDRESS, {"type": "GET_META", "file_id": file_id})["meta"], META)
+
+        # the file is gone when nobody has it
+        client.stop()
+        self.assertEqual(send_request(ADDRESS, {"type": "HELLO", "name": "laptop", "file_id": file_id})["files"], [])
+        with self.assertRaises(ValueError):
+            send_request(ADDRESS, {"type": "GET_META", "file_id": file_id})
+
     def test_silent_peer_is_removed(self):
         send_request(ADDRESS, {"type": "REGISTER", "file_id": "file", "port": 7001,
                                "num_chunks": 3, "chunk_size": 1000, "have": []})
@@ -94,6 +114,10 @@ class TestTracker(unittest.TestCase):
             {"type": "NONSENSE", "file_id": "file", "port": 1},
             {"type": "REPORT", "file_id": "file", "port": 1, "chunks": []},    # not registered
             {"type": "REPORT", "file_id": "file", "port": 1, "chunks": [1]},
+            {"type": "HELLO"},
+            {"type": "GET_META", "file_id": "file"},
+            {"type": "META", "file_id": "file", "meta": META},    # metadata of another file
+            {"type": "META", "file_id": "file", "meta": 5},
         ]
         for message in bad_messages:
             self.assertEqual(self.tracker.handle_message(message, "10.0.0.1")["type"], "ERROR")
