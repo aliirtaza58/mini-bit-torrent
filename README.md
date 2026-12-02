@@ -8,7 +8,7 @@ A central tracker helps peers find each other. Peers split a file into fixed-siz
 
 | Member | Roll No. | Owns | Responsibility |
 |---|---|---|---|
-| Ali Irtaza | 24P-0607 | `minitorrent/tracker.py`, `minitorrent/protocol.py`, `minitorrent/gui.py` | Tracker server, peer registration, peer list protocol, shared message format, GUI with live swarm map, UDP tracker mode, LAN auto-discovery, theory vs measured graph, help with peer threading |
+| Ali Irtaza | 24P-0607 | `minitorrent/tracker.py`, `minitorrent/tracker_client.py`, `minitorrent/protocol.py`, `minitorrent/gui.py` | Tracker server, peer registration, peer list protocol, shared message format, GUI with live swarm map, help with peer threading. **Complete** |
 | Behzad Tariq | 24P-0616 | `minitorrent/peer.py` | Peer connections, chunk request and upload protocol, threading |
 | Imdad Ali | 24P-0605 | `minitorrent/metadata.py` | Metadata file, chunking, hash checks, file reassembly |
 | Ali Hussain | 24P-0618 | `minitorrent/cli.py` | Command-line interface, progress display, rarest-first selection |
@@ -18,26 +18,59 @@ A central tracker helps peers find each other. Peers split a file into fixed-siz
 
 - **GUI as well as CLI.** We add a simple GUI so the project can be shown clearly to the class. The CLI stays for testing and scripts.
 - **GUI uses Tkinter.** It comes with Python, so we still need no outside packages.
-- **GUI and CLI share the same code.** Both only call functions in `peer.py`, `metadata.py` and `tracker.py`. No networking or file logic goes inside `gui.py` or `cli.py`. This means the tracker and peers must be startable from a function call in a background thread, not only from the command line.
-- **One window shows the full project.** `python -m minitorrent.gui` opens a simple window that runs the whole system from start to finish: start the tracker, start several peers, share a file, and download it. It shows a progress bar, the connected peers, and which chunk came from which peer. This window is what we use for the class demo.
-- **Shared message format.** Ali Irtaza owns `protocol.py` and helps Behzad with peer threading, since the tracker is the lightest part and the peer is the heaviest. The format is still agreed as a team in weeks 1 to 2.
+- **GUI and CLI share the same code.** Both only call functions in `peer.py`, `metadata.py`, `tracker.py`, `tracker_client.py` and `protocol.py`. No networking or file logic goes inside `gui.py` or `cli.py`. This means the tracker and peers must be startable from a function call in a background thread, not only from the command line.
+- **One window shows the full project.** The GUI is a simple window that runs the whole system from start to finish: start the tracker, start several peers, share a file, and download it. It shows the progress of each peer, how the peers connect, and which chunk came from which peer. This window is what we use for the class demo.
+- **Shared message format.** Ali Irtaza owns `protocol.py` and helps Behzad with peer threading, since the tracker is the lightest part and the peer is the heaviest. The format is agreed as a team.
 
-## Extra features (Ali Irtaza)
+## Extra feature: live swarm map (Ali Irtaza)
 
-These come after the basic TCP tracker works.
+The GUI draws the tracker in the middle and every computer as a laptop around it. The line at the top always says what is happening, and the blue button is the next thing to press.
 
-- **Live swarm map.** The GUI draws each peer as a circle and a line between two peers when chunks move between them. The line gets thicker as the transfer gets faster. A peer that leaves disappears from the map.
-- **LAN auto-discovery.** A peer sends a UDP broadcast to find the tracker, so nobody has to type an IP. `--tracker IP:PORT` still works if the network blocks broadcast.
-- **UDP tracker mode.** The tracker also answers over UDP, with request IDs, timeouts and retries. We compare it with TCP in Wireshark.
-- **Theory vs measured graph.** The GUI plots the textbook client-server and P2P download times next to our real results.
+- **Play the demo** runs everything by itself in about a minute. This is the easiest way to show the project to the class.
+- **Start the tracker** starts a real network. Other laptops on the same Wi-Fi find it by themselves and get a **Join this network** button.
+- Every laptop that joins appears on the map of all the others, also before there is a file.
+- **Files on this network** lists every shared file. Any laptop can share a file, and any laptop can press **Get**. Nobody has to send a metadata file by hand.
+- A laptop that has the whole file gets a **SEEDER** sign and keeps sending it to others.
+- The map shows one file at a time. It stays on a file until that download is finished, then it moves to the next download. We can also click a file in the list to see it.
+- A new peer asks the tracker who has the file and gets a list of peers.
+- Numbered pieces fly from the laptop that sent them to the laptop that got them. The line gets thicker as the transfer gets faster.
+- Each laptop screen fills up as it gets more of the file. A peer that leaves disappears from the map.
+- **More peers, more speed** compares the speed of the seeder with the speed of all computers together, so the class can see why P2P gets faster with more peers.
+- **Who has which piece** shows the pieces of each computer. The colour shows who sent each piece.
 
 ### How the swarm map gets its data
 
-1. About once a second, each downloading peer sends the tracker a `REPORT` message. It holds the peer's listening port and how many bytes it got from each other peer since the last report.
-2. The tracker keeps the latest reports in memory. It still never handles file data.
-3. The GUI on the tracker laptop reads the reports with a function call and redraws the map every second.
+1. About once a second, each peer sends the tracker a `REPORT` message with its new chunks and who sent each one. Seeders send it too, so the tracker knows they are still there.
+2. The tracker keeps this in memory. It still never handles file data. A peer that is silent for 10 seconds is removed.
+3. Every window sends the tracker a `HELLO` message once a second. The reply has the laptops, the files and the swarm of the file on the map, so every laptop shows the same network.
 
-`peer.py` must count the bytes it gets from each peer and send the report. If a report fails, the download carries on.
+### How laptops find each other
+
+1. A window without a network sends one `FIND_TRACKER` packet by UDP broadcast every one or two seconds. The tracker answers, and the window offers to join it.
+2. When a peer registers a new file, `TrackerClient` also gives the tracker the metadata.
+3. Another laptop asks the tracker for this metadata with `GET_META` and checks that it belongs to the file. Then it gets the pieces from the peers.
+
+There must be one tracker for each network. Two trackers do not know about each other.
+
+`TrackerClient` in `tracker_client.py` sends the reports. After `start()`, `peer.py` only calls `add_chunk(chunk, (ip, port))` when a good chunk arrives, and `stop()` at the end. If a report fails, the download carries on.
+
+## Function names to use
+
+The GUI and CLI call these, so keep the names the same.
+
+| File | Function | What it does |
+|---|---|---|
+| `metadata.py` | `create_metadata(file_path, tracker)` | Writes the metadata file and returns its path |
+| `metadata.py` | `load_metadata(meta_path)` | Returns a dict with `name`, `size`, `chunk_size`, `num_chunks`, `hashes` and `tracker` |
+| `peer.py` | `Peer(port, upload_limit=0)` | Makes a peer. The limit is in Mbps, 0 means no limit |
+| `peer.py` | `peer.share(meta, file_path)` | Starts serving the file, then returns |
+| `peer.py` | `peer.download(meta, out_dir)` | Returns when the file is complete, raises an error if it fails |
+| `peer.py` | `peer.chunk_sources` | Dict of chunk number to the `(ip, port)` it came from |
+| `peer.py` | `peer.stop()` | Stops the peer |
+| `protocol.py` | `send_message`, `read_message`, `start_server`, `get_file_id` | Shared helpers. The message list is at the top of the file |
+| `tracker_client.py` | `TrackerClient(meta, port, have)` | `start()` registers and starts the reports, `get_peers()` gives the list of peers and `stop()` leaves. `have` is the list of chunks the peer starts with |
+
+A tracker address is always `IP:PORT`.
 
 ## Project layout
 
@@ -45,6 +78,7 @@ These come after the basic TCP tracker works.
 minitorrent/
   protocol.py   shared message format for tracker and peer messages
   tracker.py    tracker server
+  tracker_client.py  how peers talk to the tracker
   peer.py       peer server and downloader
   metadata.py   metadata file, chunking, hashing, reassembly
   cli.py        command-line entry point
@@ -56,58 +90,22 @@ docs/           project proposal
 
 ## How it works
 
-1. A seeder makes a metadata file for a file and registers with the tracker.
-2. A downloader reads the metadata file and asks the tracker for a list of peers.
+1. A seeder makes a metadata file for a file, registers with the tracker and gives it the metadata.
+2. A downloader gets the metadata from the tracker (GUI) or from the metadata file (CLI), and asks the tracker for a list of peers.
 3. The downloader connects to several peers and they swap lists of the chunks they have.
 4. Missing chunks are requested from different peers in parallel, rarest first.
 5. Each chunk is checked against its SHA-1 hash. Bad chunks are thrown away and requested again.
 6. A checked chunk is announced and served to other peers.
 7. When all chunks arrive, the file is put back together and saved.
 
-## Running (planned commands)
+## Design rules
 
-```bash
-python -m minitorrent.tracker --port 6000
-python -m minitorrent.cli share path/to/file --tracker 127.0.0.1:6000
-python -m minitorrent.cli download file.meta --out downloads/
-python -m minitorrent.gui
-```
-
-## Running on multiple machines
-
-The demo runs on 4 or more laptops on the same network, not only on one PC.
-
-### Design rules (follow these from week 1)
+The project runs on several laptops on the same network, not only on one PC.
 
 - **Listen on all interfaces.** Use `bind(("0.0.0.0", port))`, never `127.0.0.1`, or other laptops cannot connect.
-- **The tracker records the IP it sees.** A peer sends only its listening port. The tracker takes the IP from the socket (`conn, (ip, _) = server.accept()`). Peers never report their own IP.
-- **No hardcoded addresses.** The tracker address comes from `--tracker IP:PORT` (or the GUI) and is saved in the metadata file. Each peer's port is an option, so several peers can still run on one PC.
+- **The tracker records the IP it sees.** A peer sends only its listening port. The tracker takes the IP from the socket. Peers never report their own IP.
+- **No hardcoded addresses.** Laptops find the tracker by UDP broadcast, or the user types its address. Each peer has its own port, so several peers can run on one PC.
 - **Expect peers to vanish.** Use socket timeouts so a closed laptop does not freeze a download.
-
-### Network
-
-- University Wi-Fi usually blocks devices from talking to each other. Use a phone hotspot, your own router, or an Ethernet switch.
-- Test the demo network before demo day.
-
-### Setup on each Windows laptop
-
-1. Find the LAN IP with `ipconfig` (IPv4 address of the Wi-Fi or Ethernet adapter).
-2. Set the network to **Private** in Windows settings.
-3. Allow the ports through the firewall (admin terminal, once):
-   ```bash
-   netsh advfirewall firewall add rule name="MiniTorrent" dir=in action=allow protocol=TCP localport=6000-6010
-   netsh advfirewall firewall add rule name="MiniTorrent UDP" dir=in action=allow protocol=UDP localport=6000-6010
-   ```
-   If Windows shows a firewall pop-up when Python starts, allow it on private networks.
-4. Check that the laptops can reach each other with `ping <ip>`.
-
-### Demo steps
-
-1. Laptop A starts the tracker.
-2. Laptop B shares a file with `--tracker <A's IP>:6000`.
-3. Copy the metadata file to laptops C, D and E.
-4. C, D and E download at the same time.
-5. Close one laptop mid-download and show the others still finish.
 
 ## Timeline
 
