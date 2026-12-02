@@ -22,6 +22,52 @@ A central tracker helps peers find each other. Peers split a file into fixed-siz
 - **One window shows the full project.** The GUI is a simple window that runs the whole system from start to finish: start the tracker, start several peers, share a file, and download it. It shows the progress of each peer, how the peers connect, and which chunk came from which peer. This window is what we use for the class demo.
 - **Shared message format.** Ali Irtaza owns `protocol.py` and helps Behzad with peer threading, since the tracker is the lightest part and the peer is the heaviest. The format is agreed as a team.
 
+## Screenshots
+
+These are from tests of the demo version. All laptops were simulated on one PC, so some addresses start with `127.0.0`.
+
+### Laptops find the network by themselves
+
+A laptop that opens the program finds the tracker on the same Wi-Fi and can join with one button.
+
+![Laptops find the network by themselves](docs/screenshots/find_network.png)
+
+### Every laptop is on the map
+
+A laptop appears on the map as soon as it joins, also before there is a file.
+
+![Every laptop is on the map](docs/screenshots/laptops_joined.png)
+
+### Pieces come from several laptops
+
+The seeder sends pieces to both peers. Peer 1 already sends its own pieces to Peer 2.
+
+![Pieces come from several laptops](docs/screenshots/sending_file.png)
+
+### A peer with the whole file becomes a seeder
+
+All three laptops have the whole file and can send it to others. The colours at the bottom right show who sent each piece.
+
+![A peer with the whole file becomes a seeder](docs/screenshots/everyone_is_seeder.png)
+
+### Any laptop can share a file
+
+Another laptop shared a second file. It is in the list on every laptop, with a **Get** button.
+
+![Any laptop can share a file](docs/screenshots/shared_files.png)
+
+### More peers, more speed
+
+The seeder alone sends 10 Mbps. All five computers together send 40 Mbps.
+
+![More peers, more speed](docs/screenshots/more_peers_more_speed.png)
+
+### The file stays without the first seeder
+
+The first seeder has left. Peer 5 gets the file from the four other peers at the same time.
+
+![The file stays without the first seeder](docs/screenshots/without_first_seeder.png)
+
 ## Extra feature: live swarm map (Ali Irtaza)
 
 The GUI draws the tracker in the middle and every computer as a laptop around it. The line at the top always says what is happening, and the blue button is the next thing to press.
@@ -85,7 +131,7 @@ minitorrent/
   gui.py        Tkinter GUI entry point
 tests/          tests and performance scripts
 report/         final report and performance results
-docs/           project proposal
+docs/           project proposal and screenshots
 ```
 
 ## How it works
