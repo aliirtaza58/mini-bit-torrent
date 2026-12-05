@@ -1,8 +1,68 @@
-"""Metadata file, chunking, hashing and reassembly.
+# Name: Imdad Ali
+# Roll Number: 24P-0605
+# Section: BCS-5B
+"""Create and validate MiniTorrent manifests and rebuild verified files."""
 
-Owner: Imdad Ali
-- Metadata holds: file name, size, chunk size, number of chunks,
-  SHA-1 of every chunk, tracker address.
-- Split a file into fixed-size chunks and check each chunk against its hash.
-- Put the chunks back together into the final file.
-"""
+import hashlib
+import json
+import re
+import tempfile
+from pathlib import Path
+
+from minitorrent.protocol import MAX_DATA
+
+DEFAULT_CHUNK_SIZE = 256 * 1024
+
+
+def _check_chunk_size(size):
+    if type(size) is not int or not 1 <= size <= MAX_DATA:
+        raise ValueError(f"chunk_size must be between 1 and {MAX_DATA} bytes")
+
+
+def validate_metadata(meta):
+    """Check local and tracker-supplied metadata before using it."""
+    if not isinstance(meta, dict):
+        raise ValueError("expected a metadata object")
+    name = meta.get("name")
+    if (not isinstance(name, str) or name in ("", ".", "..")
+            or any(c in name for c in "/\\:\0")):
+        raise ValueError("expected a plain file name")
+    size = meta.get("size")
+    if type(size) is not int or size < 0:
+        raise ValueError("invalid file size")
+    step = meta.get("chunk_size")
+    _check_chunk_size(step)
+    count = (size + step - 1) // step
+    if type(meta.get("num_chunks")) is not int or meta["num_chunks"] != count:
+        raise ValueError("chunk count does not match file size")
+    hashes = meta.get("hashes")
+    if not isinstance(hashes, list) or len(hashes) != count:
+        raise ValueError("expected one hash per chunk")
+    for digest in hashes:
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{40}", digest):
+            raise ValueError("invalid SHA-1 hash")
+    tracker = meta.get("tracker")
+    if (not isinstance(tracker, str) or not re.fullmatch(r"[^:\s]+:[0-9]{1,5}", tracker)
+            or not 1 <= int(tracker.split(":")[1]) <= 65535):
+        raise ValueError("expected tracker host:port")
+
+
+def create_metadata(file_path, tracker, chunk_size=DEFAULT_CHUNK_SIZE):
+    """Read one chunk at a time and save its hash in file order."""
+    _check_chunk_size(chunk_size)
+    path = Path(file_path)
+    hashes = []
+    size = 0
+    with path.open("rb") as source:
+        while chunk := source.read(chunk_size):
+            hashes.append(hashlib.sha1(chunk).hexdigest())
+            size += len(chunk)
+    meta = dict(name=path.name, size=size, chunk_size=chunk_size,
+                num_chunks=len(hashes), hashes=hashes, tracker=tracker)
+    validate_metadata(meta)
+    destination = path.with_name(path.name + ".meta")
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        temp = Path(folder) / "manifest"
+        temp.write_text(json.dumps(meta), encoding="utf-8")
+        temp.replace(destination)
+    return str(destination)
