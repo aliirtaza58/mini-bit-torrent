@@ -66,3 +66,9 @@ def create_metadata(file_path, tracker, chunk_size=DEFAULT_CHUNK_SIZE):
         temp.write_text(json.dumps(meta), encoding="utf-8")
         temp.replace(destination)
     return str(destination)
+
+
+def load_metadata(meta_path):
+    meta = json.loads(Path(meta_path).read_text(encoding="utf-8"))
+    validate_metadata(meta)
+    return meta
