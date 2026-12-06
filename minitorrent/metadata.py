@@ -72,3 +72,13 @@ def load_metadata(meta_path):
     meta = json.loads(Path(meta_path).read_text(encoding="utf-8"))
     validate_metadata(meta)
     return meta
+
+
+def verify_chunk(meta, index, data):
+    """Check the index, expected byte length and hash against a valid manifest."""
+    if type(index) is not int or not 0 <= index < meta["num_chunks"]:
+        return False
+    step = meta["chunk_size"]
+    expected = min(step, meta["size"] - index * step)
+    return (isinstance(data, bytes) and len(data) == expected
+            and hashlib.sha1(data).hexdigest() == meta["hashes"][index])
