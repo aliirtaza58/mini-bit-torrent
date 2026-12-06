@@ -82,3 +82,21 @@ def verify_chunk(meta, index, data):
     expected = min(step, meta["size"] - index * step)
     return (isinstance(data, bytes) and len(data) == expected
             and hashlib.sha1(data).hexdigest() == meta["hashes"][index])
+
+
+def reassemble_file(meta, chunks, out_dir):
+    """Write indexed chunks in order. Publish only after every check passes."""
+    validate_metadata(meta)
+    directory = Path(out_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    destination = directory / meta["name"]
+    with tempfile.TemporaryDirectory(dir=directory) as folder:
+        temp = Path(folder) / "download"
+        with temp.open("wb") as output:
+            for index in range(meta["num_chunks"]):
+                data = chunks.get(index)
+                if not verify_chunk(meta, index, data):
+                    raise ValueError(f"missing or corrupt chunk {index}")
+                output.write(data)
+        temp.replace(destination)
+    return str(destination)
