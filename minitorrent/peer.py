@@ -4,10 +4,10 @@
 #
 # Peer-to-peer connections, chunk request/upload, threading.
 
-import os
 import threading
 import time
 
+from minitorrent.metadata import reassemble_file, validate_metadata, verify_chunk
 from minitorrent.protocol import (
     TIMEOUT, get_file_id, read_message, send_message, start_server,
 )
@@ -36,12 +36,17 @@ class Peer:
     # ---------------------------------------------------------------- share
     def share(self, meta, file_path):
         """Start serving an existing file and register with the tracker."""
+        validate_metadata(meta)
         self.meta = meta
         self.file_path = file_path
         with open(file_path, "rb") as f:
             self.file_data = f.read()
 
-        file_id = get_file_id(meta)
+        if len(self.file_data) != meta["size"]:
+            raise ValueError("shared file size differs from metadata")
+        for index in range(meta["num_chunks"]):
+            if not verify_chunk(meta, index, self._read_chunk(index)):
+                raise ValueError(f"shared chunk {index} differs from metadata")
         self.have = set(range(meta["num_chunks"]))
 
         # start TCP server for incoming chunk requests
@@ -54,11 +59,11 @@ class Peer:
     # -------------------------------------------------------------- download
     def download(self, meta, out_dir):
         """Block until the whole file is downloaded, then save it."""
+        validate_metadata(meta)
         self.meta = meta
         file_id = get_file_id(meta)
         num_chunks = meta["num_chunks"]
-        chunk_size = meta["chunk_size"]
-        total_size = meta["size"]
+        self.buffers = {}
 
         # start server so I can also upload while downloading
         self.server = start_server(self.port, self._handle_connection)
@@ -67,7 +72,7 @@ class Peer:
         self.tracker = TrackerClient(meta, self.port, [])
         self.tracker.start()
 
-        buffers = {}                              # chunk -> bytes
+        buffers = self.buffers
         pending = set(range(num_chunks))          # chunks not yet received
         in_flight = {}                            # chunk -> thread
         have_lock = threading.Lock()
@@ -89,8 +94,7 @@ class Peer:
                     if data is None:
                         continue
                     # verify hash before accepting
-                    import hashlib
-                    if hashlib.sha1(data).hexdigest() != meta["hashes"][chunk]:
+                    if not verify_chunk(meta, chunk, data):
                         continue
                     with have_lock:
                         if chunk in buffers:
@@ -117,16 +121,7 @@ class Peer:
         if self.stopped.is_set():
             return
 
-        # reassemble
-        os.makedirs(out_dir, exist_ok=True)
-        out_path = os.path.join(out_dir, meta["name"])
-        with open(out_path, "wb") as f:
-            for chunk in range(num_chunks):
-                data = buffers[chunk]
-                # last chunk may be shorter
-                f.write(data)
-        with open(out_path, "rb") as f:
-            assert len(f.read()) == total_size
+        self.file_path = reassemble_file(meta, buffers, out_dir)
 
     # ---------------------------------------------------------- p2p helpers
     def _get_peers(self):
@@ -177,6 +172,8 @@ class Peer:
             send_message(conn, {"type": "ERROR", "reason": "unknown message type"})
 
     def _read_chunk(self, chunk):
+        if self.file_data is None:
+            return self.buffers[chunk]
         size = self.meta["chunk_size"]
         start = chunk * size
         end = min(start + size, self.meta["size"])
